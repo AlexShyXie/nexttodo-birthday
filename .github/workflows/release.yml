@@ -34,7 +34,7 @@ jobs:
       # 以后给插件加了新文件（比如设置页），记得同步改这里的清单
       - name: 打包 plugin.zip
         run: |
-          zip -X plugin.zip plugin.json icon.svg menu.html background.html README.md
+          zip -X plugin.zip plugin.json icon.svg menu.html background.html diagnose.html README.md
           unzip -l plugin.zip
 
       # 官方检查器（和服务端安装时同一份代码）：装不上的包在这里失败，Release 不会发出

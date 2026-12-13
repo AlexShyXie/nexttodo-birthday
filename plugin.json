@@ -5,7 +5,7 @@
     "en": "Mark tasks with their years: pick “Mark as anniversary” and enter a year, and the task row shows a badge like “66 y/o”; for yearly repeats, lunar or solar."
   },
   "author": { "name": "新奥尔良烤乳猪" },
-  "version": "0.0.2",
+  "version": "0.0.3",
   "api": "1.0",
   "categories": ["tool"],
   "icon": "icon.svg",
@@ -19,5 +19,6 @@
       "file": "menu.html"
     }
   ],
+  "settings": "diagnose.html",
   "background": "background.html"
 }

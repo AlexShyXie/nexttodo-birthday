@@ -8,19 +8,39 @@
   function pad(n) { return String(n).padStart(2, "0"); }
   function todayStr() { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
   function isYearly(r) { return !!r && r.unit === "month" && r.every >= 12 && r.every % 12 === 0; }
+  function isInternalKey(k) { return typeof k === "string" && k.slice(0, 2) === "__"; }
   let lang = nt.context.language === "en" ? "en" : "zh";
+
+  // 运行状态写入插件数据，供「自检」页读取；错误不再完全静默。
+  async function recordDiag(fields) {
+    try {
+      const prev = await nt.storage.get("__diag");
+      const base = (prev && typeof prev === "object" && !Array.isArray(prev)) ? prev : {};
+      await nt.storage.set("__diag", Object.assign({}, base, fields, { at: Date.now() }));
+    } catch (e) { /* 诊断写失败不影响主流程 */ }
+  }
 
   async function pass() {
     try {
       lang = nt.context.language === "en" ? "en" : "zh";
       const marks = {};
       for (const k of await nt.storage.keys()) {
+        if (isInternalKey(k)) continue;
         const v = await nt.storage.get(k);
         if (v && typeof v === "object" && !Array.isArray(v) && (v.kind === "birthday" || v.kind === "anniversary") && typeof v.year === "number") marks[k] = v;
       }
       const data = await nt.data();
+      const tasks = (data && Array.isArray(data.tasks)) ? data.tasks : [];
+
+      // 关键保护：手机端数据还没同步到（或还没加载完）时，绝不做清除。
+      // 否则会把电脑端同步过来的年龄标签全部置 null，并反向同步回电脑，导致两端一起消失。
+      if (Object.keys(marks).length === 0 || tasks.length === 0) {
+        await recordDiag({ state: "waiting-data", error: "", marks: Object.keys(marks).length, tasks: tasks.length, badges: 0 });
+        return;
+      }
+
       const want = {};
-      for (const task of data.tasks) {
+      for (const task of tasks) {
         if (task.status === "done" || task.status === "dropped" || !task.due || !task.due.date) continue;
         const m = marks[task.id];
         if (!m || !isYearly(task.due.repeat)) continue;
@@ -29,11 +49,14 @@
         const text = m.kind === "birthday" ? (lang === "en" ? y + " y/o" : y + " 岁") : (lang === "en" ? y + " yrs" : y + " 周年");
         want[task.id] = { text: text, color: task.due.date === todayStr() ? "primary" : "neutral" };
       }
+
       const current = await nt.badges.list();
+      const taskExists = new Set(tasks.map((t) => t.id));
       const diff = {};
       let changed = false;
       for (const one of current) {
-        if (!(one.task in want)) { diff[one.task] = null; changed = true; }
+        // 仅清除「事项仍存在、且本机能读到旧标记」的标签；对尚未同步过来的事项标签一律不动。
+        if (!(one.task in want) && taskExists.has(one.task) && marks[one.task]) { diff[one.task] = null; changed = true; }
       }
       for (const id of Object.keys(want)) {
         const cur = current.find((one) => one.task === id);
@@ -41,7 +64,10 @@
         if (!cur || cur.badge.text !== b.text || cur.badge.color !== b.color) { diff[id] = b; changed = true; }
       }
       if (changed && Object.keys(diff).length) await nt.badges.set(diff);
-    } catch (e) { /* 下一分钟再试 */ }
+      await recordDiag({ state: "ok", error: "", marks: Object.keys(marks).length, tasks: tasks.length, badges: Object.keys(want).length });
+    } catch (e) {
+      await recordDiag({ state: "error", error: String((e && e.message) || e) });
+    }
   }
 
   pass();

@@ -38,7 +38,9 @@
       save: "保存", saved: "已标记", removed: "已取消标记",
       badYear: "年份要在 1900 到 2100 之间",
       noTask: "找不到这个事项",
-      note: "年份用来算周年：周年数 = 下一次日期所在年份 − 这个年份。农历的腊月末、正月初出生的，周年可能差一岁。"
+      note: "年份用来算周年：周年数 = 下一次日期所在年份 − 这个年份。农历的腊月末、正月初出生的，周年可能差一岁。",
+      savedHint: "年份已保存。把事项设为「每 12 个月」重复且保持未完成，才会显示年龄。",
+      zeroAgeHint: "年龄算成 0 岁：请把截止日期设为下一次生日，而不是出生年份当天。"
     },
     en: {
       kind: "Kind", birthday: "Birthday", anniversary: "Anniversary", none: "None",
@@ -46,7 +48,9 @@
       save: "Save", saved: "Marked", removed: "Unmarked",
       badYear: "The year must be between 1900 and 2100",
       noTask: "Task not found",
-      note: "The years count from this year to the year of the next occurrence; for lunar birthdays near the new year it may be off by one."
+      note: "The years count from this year to the year of the next occurrence; for lunar birthdays near the new year it may be off by one.",
+      savedHint: "Year saved. Set the task to repeat every 12 months and keep it open to show the age.",
+      zeroAgeHint: "Age shows 0: set the due date to the next birthday, not the birth year."
     }
   };
   const lang = nt.context.language === "en" ? "en" : "zh";
@@ -99,19 +103,26 @@
         await nt.storage.set(taskId, { kind: k, year: y });
         // 立刻把周年小标签写上，不等后台下一轮轮询（后台收不到数据事件，最长要等 60 秒）。
         // 只给按年重复的未结束事项挂；后台每分钟会接着维护，日期滚到明年时由它更新数字。
+        let toast = L[lang].saved;
         try {
           const data = await nt.data();
           const task = data.tasks.find((x) => x.id === taskId);
-          if (task && task.status !== "done" && task.status !== "dropped" && task.due && isYearly(task.due.repeat)) {
+          if (task && task.status !== "done" && task.status !== "dropped" && task.due && task.due.date && isYearly(task.due.repeat)) {
             const ann = Number(task.due.date.slice(0, 4)) - y;
             if (ann >= 0 && ann < 1000) {
               await nt.badges.set(taskId, { text: badgeText(k, ann), color: task.due.date === todayStr() ? "primary" : "neutral" });
+              if (ann < 1) toast = L[lang].zeroAgeHint;
+            } else {
+              await nt.badges.set(taskId, null);
+              toast = L[lang].zeroAgeHint;
             }
           } else {
+            // 年份已存，但事项不满足「按年重复的未结束事项」，此时不会有年龄标签。
             await nt.badges.set(taskId, null);
+            toast = L[lang].savedHint;
           }
         } catch (e2) { /* 标签没写上就等后台下一轮 */ }
-        await nt.ui.toast(L[lang].saved);
+        await nt.ui.toast(toast);
       }
       await nt.ui.close();
     } catch (e) { err.textContent = String(e && e.message || e); }

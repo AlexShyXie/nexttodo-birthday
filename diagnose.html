@@ -1,0 +1,192 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { margin: 0; padding: var(--nt-space); background: var(--nt-surface); color: var(--nt-text); font-family: var(--nt-font); font-size: var(--nt-font-size); line-height: var(--nt-line-height); }
+  h1 { font-size: 1.15em; margin: 0 0 4px; }
+  .sub { color: var(--nt-text-variant); font-size: 0.85em; margin-bottom: 14px; }
+  .card { border: 1px solid var(--nt-outline); border-radius: var(--nt-radius); padding: 12px 14px; margin-bottom: 12px; }
+  .card h2 { font-size: 0.95em; margin: 0 0 8px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 0.92em; }
+  .row .k { color: var(--nt-text-variant); }
+  .row .v { text-align: right; }
+  .ok { color: var(--nt-success, var(--nt-text)); }
+  .warn { color: var(--nt-error); }
+  ul { margin: 6px 0 0; padding-left: 18px; }
+  li { margin: 4px 0; font-size: 0.9em; }
+  .item { margin: 6px 0; font-size: 0.9em; }
+  .item .name { font-weight: 600; }
+  .item .why { color: var(--nt-text-variant); }
+</style>
+</head>
+<body>
+<h1 id="title"></h1>
+<div class="sub" id="subtitle"></div>
+<div class="card">
+  <h2 id="h-global"></h2>
+  <div id="global"></div>
+</div>
+<div class="card">
+  <h2 id="h-issues"></h2>
+  <div id="issues"></div>
+</div>
+<div class="card">
+  <h2 id="h-result"></h2>
+  <ul id="result"></ul>
+</div>
+<script>
+"use strict";
+(function () {
+  const L = {
+    zh: {
+      title: "自检 · 为什么生日不显示年龄",
+      subtitle: "本页检查这台设备的数据，只读、不会修改任何内容。",
+      hGlobal: "这台设备", hIssues: "有标记但不显示年龄的事项", hResult: "结论与建议",
+      marks: "本机标记数", tasks: "本机事项数", badges: "本机标签数", bgState: "后台最近状态", bgTime: "后台运行时间", bgError: "后台错误",
+      none: "无", running: "正常", waiting: "等待数据同步", error: "出错", unknown: "尚无记录",
+      noMarks: "还没有任何标记。", allGood: "所有标记的事项都正常显示了年龄。",
+      count: "共 {n} 个标记，其中 {m} 个没显示年龄。",
+      reasonMissing: "事项已删除，标记仍保留",
+      reasonDone: "事项已完成或已放弃",
+      reasonNoDue: "事项没有截止日期",
+      reasonNotYearly: "不是「每 12 个月」重复",
+      reasonZero: "截止日期还在出生年份，年龄会算成 0 岁",
+      reasonNoBadge: "应显示但当前缺少年龄标签（可能同步延迟）",
+      r1: "本机标记数为 0：标记数据还没同步到这台设备。确认两端是同一账号、同一种用法（本机使用 / 连接服务器），并等待同步完成。",
+      r2: "两端安装来源不同（从文件安装 vs 从仓库安装）会得到不同的插件 ID，数据不互通；请统一安装来源。",
+      r3: "手机端插件可能未启用：到「设置 → 插件」确认生日纪念日已开启，且「启用于」包含这台设备。",
+      r7: "各项正常，年龄应能正常显示。",
+      r8: "后台报过错，错误摘要见上方「后台错误」。",
+      hintFix: "按上面每条的具体原因调整：把事项设为「每 12 个月」重复并保持未完成、截止日期填下一次生日。"
+    },
+    en: {
+      title: "Self-check · Why no age is shown",
+      subtitle: "This page inspects this device's data; read only, nothing is modified.",
+      hGlobal: "This device", hIssues: "Marked tasks without an age", hResult: "Findings & suggestions",
+      marks: "Local marks", tasks: "Local tasks", badges: "Local badges", bgState: "Last background state", bgTime: "Last run", bgError: "Background error",
+      none: "none", running: "ok", waiting: "waiting for data", error: "error", unknown: "no record yet",
+      noMarks: "No marks yet.", allGood: "All marked tasks show their age correctly.",
+      count: "{n} marks, {m} without an age.",
+      reasonMissing: "task was deleted but the mark remains",
+      reasonDone: "task is done or dropped",
+      reasonNoDue: "task has no due date",
+      reasonNotYearly: "not a yearly (every 12 months) repeat",
+      reasonZero: "due date is still in the birth year, so age shows 0",
+      reasonNoBadge: "should show but the badge is missing (sync may be delayed)",
+      r1: "No local marks: the year data has not synced to this device. Confirm both devices use the same account and same mode (local / connected), then wait for sync.",
+      r2: "Different install sources (from file vs from repo) yield different plugin IDs and isolated data; use the same source.",
+      r3: "The plugin may be disabled on this device: check Settings → Plugins, ensure Birthdays is on and applies to this device.",
+      r7: "Everything looks fine; ages should show.",
+      r8: "The background job reported an error; see 'Background error' above.",
+      hintFix: "Fix each item by its reason: make the task repeat every 12 months and keep it open, and set the due date to the next birthday."
+    }
+  };
+  const lang = nt.context.language === "en" ? "en" : "zh";
+  const t = L[lang];
+  const $ = (id) => document.getElementById(id);
+  function isYearly(r) { return !!r && r.unit === "month" && r.every >= 12 && r.every % 12 === 0; }
+  function row(parent, k, v, cls) {
+    const d = document.createElement("div"); d.className = "row";
+    const a = document.createElement("span"); a.className = "k"; a.textContent = k;
+    const b = document.createElement("span"); b.className = "v" + (cls ? " " + cls : ""); b.textContent = v;
+    d.appendChild(a); d.appendChild(b); parent.appendChild(d);
+  }
+  function fmtTime(ts) {
+    if (!ts) return t.unknown;
+    try { return new Date(ts).toLocaleString(); } catch (e) { return String(ts); }
+  }
+  function line(parent, text, cls) {
+    const p = document.createElement("div"); p.className = "item"; if (cls) p.className += " " + cls;
+    p.textContent = text; parent.appendChild(p);
+  }
+
+  async function init() {
+    $("title").textContent = t.title;
+    $("subtitle").textContent = t.subtitle;
+    $("h-global").textContent = t.hGlobal;
+    $("h-issues").textContent = t.hIssues;
+    $("h-result").textContent = t.hResult;
+
+    const marks = [];
+    try {
+      for (const k of await nt.storage.keys()) {
+        if (typeof k === "string" && k.slice(0, 2) === "__") continue;
+        const v = await nt.storage.get(k);
+        if (v && typeof v === "object" && !Array.isArray(v) && (v.kind === "birthday" || v.kind === "anniversary") && typeof v.year === "number") marks.push({ id: k, mark: v });
+      }
+    } catch (e) {}
+
+    let tasks = [];
+    try {
+      const data = await nt.data();
+      tasks = (data && Array.isArray(data.tasks)) ? data.tasks : [];
+    } catch (e) {}
+    const taskMap = new Map(tasks.map((x) => [x.id, x]));
+
+    let badgeSet = new Set();
+    try { badgeSet = new Set((await nt.badges.list()).map((b) => b.task)); } catch (e) {}
+    let diag = null;
+    try { diag = await nt.storage.get("__diag"); } catch (e) {}
+
+    // 这台设备
+    const g = $("global");
+    row(g, t.marks, String(marks.length), marks.length > 0 ? "ok" : "warn");
+    row(g, t.tasks, String(tasks.length));
+    row(g, t.badges, String(badgeSet.size));
+    const st = diag && diag.state;
+    const stText = st === "ok" ? t.running : st === "waiting-data" ? t.waiting : st === "error" ? t.error : t.unknown;
+    row(g, t.bgState, stText, st === "error" ? "warn" : "");
+    row(g, t.bgTime, fmtTime(diag && diag.at));
+    if (diag && diag.error) row(g, t.bgError, String(diag.error), "warn");
+
+    // 逐条评估
+    const issues = [];
+    for (const one of marks) {
+      const task = taskMap.get(one.id);
+      const name = task ? task.title : one.id.slice(0, 8) + "…";
+      let reason = null;
+      if (!task) reason = t.reasonMissing;
+      else if (task.status === "done" || task.status === "dropped") reason = t.reasonDone;
+      else if (!task.due || !task.due.date) reason = t.reasonNoDue;
+      else if (!isYearly(task.due.repeat)) reason = t.reasonNotYearly;
+      else {
+        const age = Number(task.due.date.slice(0, 4)) - one.mark.year;
+        if (age < 1) reason = t.reasonZero;
+        else if (age > 999) reason = null; // 极端值，后台也会跳过，不单列
+        else if (!badgeSet.has(one.id)) reason = t.reasonNoBadge;
+      }
+      if (reason) issues.push({ name: name, reason: reason });
+    }
+
+    const ib = $("issues");
+    if (marks.length === 0) {
+      line(ib, t.noMarks);
+    } else if (issues.length === 0) {
+      line(ib, t.allGood, "ok");
+    } else {
+      line(ib, t.count.replace("{n}", String(marks.length)).replace("{m}", String(issues.length)));
+      for (const it of issues) {
+        const d = document.createElement("div"); d.className = "item";
+        const n = document.createElement("div"); n.className = "name"; n.textContent = it.name;
+        const w = document.createElement("div"); w.className = "why"; w.textContent = it.reason;
+        d.appendChild(n); d.appendChild(w); ib.appendChild(d);
+      }
+    }
+
+    // 结论
+    const res = $("result");
+    function add(text) { const li = document.createElement("li"); li.textContent = text; res.appendChild(li); }
+    if (marks.length === 0) { add(t.r1); add(t.r2); add(t.r3); }
+    else if (issues.length === 0) { add(t.r7); }
+    else { add(t.hintFix); }
+    if (diag && diag.state === "error") add(t.r8);
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
+<!-- 注：部分内容可能由AI生成 -->
