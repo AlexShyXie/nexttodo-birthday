@@ -1,0 +1,53 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<script>
+"use strict";
+(function () {
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function todayStr() { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+  function isYearly(r) { return !!r && r.unit === "month" && r.every >= 12 && r.every % 12 === 0; }
+  let lang = nt.context.language === "en" ? "en" : "zh";
+
+  async function pass() {
+    try {
+      lang = nt.context.language === "en" ? "en" : "zh";
+      const marks = {};
+      for (const k of await nt.storage.keys()) {
+        const v = await nt.storage.get(k);
+        if (v && typeof v === "object" && !Array.isArray(v) && (v.kind === "birthday" || v.kind === "anniversary") && typeof v.year === "number") marks[k] = v;
+      }
+      const data = await nt.data();
+      const want = {};
+      for (const task of data.tasks) {
+        if (task.status === "done" || task.status === "dropped" || !task.due || !task.due.date) continue;
+        const m = marks[task.id];
+        if (!m || !isYearly(task.due.repeat)) continue;
+        const y = Number(task.due.date.slice(0, 4)) - m.year;
+        if (y < 0 || y > 999) continue;
+        const text = m.kind === "birthday" ? (lang === "en" ? y + " y/o" : y + " 岁") : (lang === "en" ? y + " yrs" : y + " 周年");
+        want[task.id] = { text: text, color: task.due.date === todayStr() ? "primary" : "neutral" };
+      }
+      const current = await nt.badges.list();
+      const diff = {};
+      let changed = false;
+      for (const one of current) {
+        if (!(one.task in want)) { diff[one.task] = null; changed = true; }
+      }
+      for (const id of Object.keys(want)) {
+        const cur = current.find((one) => one.task === id);
+        const b = want[id];
+        if (!cur || cur.badge.text !== b.text || cur.badge.color !== b.color) { diff[id] = b; changed = true; }
+      }
+      if (changed && Object.keys(diff).length) await nt.badges.set(diff);
+    } catch (e) { /* 下一分钟再试 */ }
+  }
+
+  pass();
+  setInterval(pass, 60000);
+})();
+</script>
+</body>
+</html>
+<!-- 注：部分内容可能由AI生成 -->

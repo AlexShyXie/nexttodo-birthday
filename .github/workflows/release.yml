@@ -1,0 +1,50 @@
+# 推送标签（如 v0.0.2）时自动打包并发布 Release
+# 用法：改好代码和 plugin.json 的 version → git tag v0.0.2 → git push origin v0.0.2
+name: Release
+
+on:
+  push:
+    tags:
+      - '*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # GITHUB_TOKEN 默认只读，创建 Release 和上传附件需要写权限
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'   # @nexttodo/plugin 要求 Node >= 22.12
+
+      # NextTodo 安装时要求 Release 标签与 plugin.json 的 version 一致，不一致直接装不上——在这里先拦下
+      - name: 核对标签与 plugin.json 版本
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VER=$(node -p "require('./plugin.json').version")
+          if [ "$TAG" != "$VER" ]; then
+            echo "::error::标签 $GITHUB_REF_NAME 与 plugin.json 的 version（$VER）不一致，NextTodo 会拒绝安装"
+            exit 1
+          fi
+
+      # 打包：plugin.json 必须在压缩包根目录（不能套文件夹）
+      # 以后给插件加了新文件（比如设置页），记得同步改这里的清单
+      - name: 打包 plugin.zip
+        run: |
+          zip -X plugin.zip plugin.json icon.svg menu.html background.html README.md
+          unzip -l plugin.zip
+
+      # 官方检查器（和服务端安装时同一份代码）：装不上的包在这里失败，Release 不会发出
+      - name: 官方检查器校验
+        run: npx -y @nexttodo/plugin check plugin.zip
+
+      # 创建 Release 并把 plugin.zip 作为附件（NextTodo 只认这个附件名）
+      - name: 发布 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: plugin.zip
+          generate_release_notes: true
+# 注：部分内容可能由AI生成

@@ -1,0 +1,127 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { margin: 0; padding: var(--nt-space); background: var(--nt-surface); color: var(--nt-text); font-family: var(--nt-font); font-size: var(--nt-font-size); line-height: var(--nt-line-height); }
+  .title { font-weight: 600; margin-bottom: 4px; }
+  label { display: block; margin: 16px 0 6px; color: var(--nt-text-variant); font-size: 0.9em; }
+  input { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--nt-outline); border-radius: var(--nt-radius); background: var(--nt-surface); color: var(--nt-text); font: inherit; }
+  .actions { display: flex; gap: 10px; margin-top: 22px; justify-content: flex-end; }
+  .err { color: var(--nt-error); font-size: 0.88em; margin-top: 10px; min-height: 1.2em; }
+  .note { color: var(--nt-text-variant); font-size: 0.85em; margin-top: 14px; }
+</style>
+</head>
+<body>
+<div class="title" id="title"></div>
+<label id="l-kind"></label>
+<nt-segmented id="kind">
+  <option value="birthday"></option>
+  <option value="anniversary"></option>
+  <option value="none"></option>
+</nt-segmented>
+<div id="yearWrap">
+  <label id="l-year"></label>
+  <input id="year" type="number" inputmode="numeric" min="1900" max="2100" step="1">
+</div>
+<div class="err" id="err"></div>
+<div class="actions"><nt-button id="save" variant="tonal"></nt-button></div>
+<div class="note" id="note"></div>
+<script>
+"use strict";
+(function () {
+  const L = {
+    zh: {
+      kind: "类型", birthday: "生日", anniversary: "纪念日", none: "不标记",
+      year: "年份", yearPh: "出生或纪念开始的年份，如 1960",
+      save: "保存", saved: "已标记", removed: "已取消标记",
+      badYear: "年份要在 1900 到 2100 之间",
+      noTask: "找不到这个事项",
+      note: "年份用来算周年：周年数 = 下一次日期所在年份 − 这个年份。农历的腊月末、正月初出生的，周年可能差一岁。"
+    },
+    en: {
+      kind: "Kind", birthday: "Birthday", anniversary: "Anniversary", none: "None",
+      year: "Year", yearPh: "Year of birth or of the event, e.g. 1960",
+      save: "Save", saved: "Marked", removed: "Unmarked",
+      badYear: "The year must be between 1900 and 2100",
+      noTask: "Task not found",
+      note: "The years count from this year to the year of the next occurrence; for lunar birthdays near the new year it may be off by one."
+    }
+  };
+  const lang = nt.context.language === "en" ? "en" : "zh";
+  const taskId = nt.context.task;
+  const $ = (id) => document.getElementById(id);
+  const kind = $("kind"), year = $("year"), yearWrap = $("yearWrap"), err = $("err");
+
+  function toggleYear() { yearWrap.style.display = kind.value === "none" ? "none" : ""; }
+
+  async function init() {
+    for (const o of kind.querySelectorAll("option")) o.textContent = L[lang][o.value];
+    $("l-kind").textContent = L[lang].kind;
+    $("l-year").textContent = L[lang].year;
+    year.placeholder = L[lang].yearPh;
+    $("save").textContent = L[lang].save;
+    $("note").textContent = L[lang].note;
+    $("title").textContent = L[lang].kind;
+    if (!taskId) { err.textContent = L[lang].noTask; yearWrap.style.display = "none"; return; }
+    try {
+      const data = await nt.data();
+      const task = data.tasks.find((x) => x.id === taskId);
+      if (task) $("title").textContent = task.title;
+    } catch (e) { /* 读不到就只显示类型 */ }
+    const cur = await nt.storage.get(taskId);
+    kind.value = cur && (cur.kind === "birthday" || cur.kind === "anniversary") ? cur.kind : "none";
+    if (cur && typeof cur.year === "number") year.value = cur.year;
+    toggleYear();
+  }
+
+  kind.addEventListener("change", toggleYear);
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function todayStr() { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+  function isYearly(r) { return !!r && r.unit === "month" && r.every >= 12 && r.every % 12 === 0; }
+  function badgeText(kind, y) {
+    return kind === "birthday" ? (lang === "en" ? y + " y/o" : y + " 岁") : (lang === "en" ? y + " yrs" : y + " 周年");
+  }
+
+  async function save() {
+    err.textContent = "";
+    if (!taskId) return;
+    const k = kind.value;
+    try {
+      if (k === "none") {
+        await nt.storage.remove(taskId);
+        await nt.badges.set(taskId, null);
+        await nt.ui.toast(L[lang].removed);
+      } else {
+        const y = Number(year.value);
+        if (!Number.isInteger(y) || y < 1900 || y > 2100) { err.textContent = L[lang].badYear; return; }
+        await nt.storage.set(taskId, { kind: k, year: y });
+        // 立刻把周年小标签写上，不等后台下一轮轮询（后台收不到数据事件，最长要等 60 秒）。
+        // 只给按年重复的未结束事项挂；后台每分钟会接着维护，日期滚到明年时由它更新数字。
+        try {
+          const data = await nt.data();
+          const task = data.tasks.find((x) => x.id === taskId);
+          if (task && task.status !== "done" && task.status !== "dropped" && task.due && isYearly(task.due.repeat)) {
+            const ann = Number(task.due.date.slice(0, 4)) - y;
+            if (ann >= 0 && ann < 1000) {
+              await nt.badges.set(taskId, { text: badgeText(k, ann), color: task.due.date === todayStr() ? "primary" : "neutral" });
+            }
+          } else {
+            await nt.badges.set(taskId, null);
+          }
+        } catch (e2) { /* 标签没写上就等后台下一轮 */ }
+        await nt.ui.toast(L[lang].saved);
+      }
+      await nt.ui.close();
+    } catch (e) { err.textContent = String(e && e.message || e); }
+  }
+  $("save").addEventListener("click", save);
+  year.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) save(); });
+
+  init();
+})();
+</script>
+</body>
+</html>
+<!-- 注：部分内容可能由AI生成 -->
