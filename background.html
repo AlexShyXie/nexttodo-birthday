@@ -47,7 +47,7 @@
         const y = Number(task.due.date.slice(0, 4)) - m.year;
         if (y < 0 || y > 999) continue;
         const text = m.kind === "birthday" ? (lang === "en" ? y + " y/o" : y + " 岁") : (lang === "en" ? y + " yrs" : y + " 周年");
-        want[task.id] = { text: text, color: task.due.date === todayStr() ? "primary" : "neutral" };
+        want[task.id] = { text: text, color: task.due.date === todayStr() ? "primary" : "neutral", place: "title" };
       }
 
       const current = await nt.badges.list();
@@ -61,7 +61,7 @@
       for (const id of Object.keys(want)) {
         const cur = current.find((one) => one.task === id);
         const b = want[id];
-        if (!cur || cur.badge.text !== b.text || cur.badge.color !== b.color) { diff[id] = b; changed = true; }
+        if (!cur || cur.badge.text !== b.text || cur.badge.color !== b.color || cur.badge.place !== b.place) { diff[id] = b; changed = true; }
       }
       if (changed && Object.keys(diff).length) await nt.badges.set(diff);
       await recordDiag({ state: "ok", error: "", marks: Object.keys(marks).length, tasks: tasks.length, badges: Object.keys(want).length });

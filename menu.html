@@ -110,7 +110,7 @@
           if (task && task.status !== "done" && task.status !== "dropped" && task.due && task.due.date && isYearly(task.due.repeat)) {
             const ann = Number(task.due.date.slice(0, 4)) - y;
             if (ann >= 0 && ann < 1000) {
-              await nt.badges.set(taskId, { text: badgeText(k, ann), color: task.due.date === todayStr() ? "primary" : "neutral" });
+              await nt.badges.set(taskId, { text: badgeText(k, ann), color: task.due.date === todayStr() ? "primary" : "neutral", place: "title" });
               if (ann < 1) toast = L[lang].zeroAgeHint;
             } else {
               await nt.badges.set(taskId, null);
