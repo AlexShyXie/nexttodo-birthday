@@ -11,6 +11,42 @@
   function isInternalKey(k) { return typeof k === "string" && k.slice(0, 2) === "__"; }
   let lang = nt.context.language === "en" ? "en" : "zh";
 
+  function badgeText(kind, y) {
+    return kind === "birthday" ? (lang === "en" ? y + " y/o" : y + " 岁") : (lang === "en" ? y + " yrs" : y + " 周年");
+  }
+  function timesEqual(a, b) {
+    const ka = a ? Object.keys(a) : [];
+    const kb = b ? Object.keys(b) : [];
+    if (ka.length !== kb.length) return false;
+    for (const k of ka) if (!b || a[k] !== b[k]) return false;
+    return true;
+  }
+  // 接口 1.11 的 times：按每一次的截止日期分别写那一次的年龄，由 NextTodo 核心
+  // 在事项行、日历的以后各次和已完成的各次上各自渲染，换到下一次也不用插件在运行。
+  async function buildBadge(k, task, birthYear, completions) {
+    const today = todayStr();
+    const to = (Number(today.slice(0, 4)) + 61) + "-12-31";
+    let futureDates = [];
+    try { futureDates = (await nt.dates.times(task.due, task.due.date, to)) || []; } catch (e) {}
+    const pastDates = [];
+    for (const c of completions) {
+      if (c && c.task_id === task.id && !c.deleted && typeof c.due === "string") pastDates.push(c.due);
+    }
+    const all = Array.from(new Set([task.due.date].concat(futureDates, pastDates))).sort();
+    const valid = all.filter((d) => { const a = Number(d.slice(0, 4)) - birthYear; return a >= 0 && a <= 999; });
+    let picked = valid;
+    if (picked.length > 60) {
+      // 以今天为中心取 60 次，兼顾最近已完成的各次与未来各次（times 最多 60 天）
+      let i = 0;
+      while (i < picked.length && picked[i] < today) i++;
+      const start = Math.max(0, Math.min(i - 20, picked.length - 60));
+      picked = picked.slice(start, start + 60);
+    }
+    const times = {};
+    for (const d of picked) times[d] = badgeText(k, Number(d.slice(0, 4)) - birthYear);
+    return { text: badgeText(k, Number(task.due.date.slice(0, 4)) - birthYear), color: task.due.date === today ? "primary" : "neutral", place: "title", times: times };
+  }
+
   // 运行状态写入插件数据，供「自检」页读取；错误不再完全静默。
   async function recordDiag(fields) {
     try {
@@ -31,6 +67,7 @@
       }
       const data = await nt.data();
       const tasks = (data && Array.isArray(data.tasks)) ? data.tasks : [];
+      const completions = (data && Array.isArray(data.completions)) ? data.completions : [];
 
       // 关键保护：手机端数据还没同步到（或还没加载完）时，绝不做清除。
       // 否则会把电脑端同步过来的年龄标签全部置 null，并反向同步回电脑，导致两端一起消失。
@@ -46,8 +83,7 @@
         if (!m || !isYearly(task.due.repeat)) continue;
         const y = Number(task.due.date.slice(0, 4)) - m.year;
         if (y < 0 || y > 999) continue;
-        const text = m.kind === "birthday" ? (lang === "en" ? y + " y/o" : y + " 岁") : (lang === "en" ? y + " yrs" : y + " 周年");
-        want[task.id] = { text: text, color: task.due.date === todayStr() ? "primary" : "neutral", place: "title" };
+        want[task.id] = await buildBadge(m.kind, task, m.year, completions);
       }
 
       const current = await nt.badges.list();
@@ -61,7 +97,7 @@
       for (const id of Object.keys(want)) {
         const cur = current.find((one) => one.task === id);
         const b = want[id];
-        if (!cur || cur.badge.text !== b.text || cur.badge.color !== b.color || cur.badge.place !== b.place) { diff[id] = b; changed = true; }
+        if (!cur || cur.badge.text !== b.text || cur.badge.color !== b.color || cur.badge.place !== b.place || !timesEqual(cur.badge.times, b.times)) { diff[id] = b; changed = true; }
       }
       if (changed && Object.keys(diff).length) await nt.badges.set(diff);
       await recordDiag({ state: "ok", error: "", marks: Object.keys(marks).length, tasks: tasks.length, badges: Object.keys(want).length });

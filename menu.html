@@ -38,7 +38,7 @@
       save: "保存", saved: "已标记", removed: "已取消标记",
       badYear: "年份要在 1900 到 2100 之间",
       noTask: "找不到这个事项",
-      note: "年份用来算周年：周年数 = 下一次日期所在年份 − 这个年份。农历的腊月末、正月初出生的，周年可能差一岁。",
+      note: "年份用来算每次的周年：每次的年龄 = 那一次截止日期所在年份 − 这个年份，今天这次和明年这次各自不同。农历的腊月末、正月初出生的，周年可能差一岁。",
       savedHint: "年份已保存。把事项设为「每 12 个月」重复且保持未完成，才会显示年龄。",
       zeroAgeHint: "年龄算成 0 岁：请把截止日期设为下一次生日，而不是出生年份当天。"
     },
@@ -48,7 +48,7 @@
       save: "Save", saved: "Marked", removed: "Unmarked",
       badYear: "The year must be between 1900 and 2100",
       noTask: "Task not found",
-      note: "The years count from this year to the year of the next occurrence; for lunar birthdays near the new year it may be off by one.",
+      note: "Each occurrence's age is the year of that due date minus this year, so this year's and next year's are shown separately. For lunar birthdays near the new year it may be off by one.",
       savedHint: "Year saved. Set the task to repeat every 12 months and keep it open to show the age.",
       zeroAgeHint: "Age shows 0: set the due date to the next birthday, not the birth year."
     }
@@ -87,6 +87,29 @@
   function badgeText(kind, y) {
     return kind === "birthday" ? (lang === "en" ? y + " y/o" : y + " 岁") : (lang === "en" ? y + " yrs" : y + " 周年");
   }
+  // 接口 1.11 的 times：按每一次的截止日期分别写那一次的年龄，与后台保持一致。
+  async function buildBadge(k, task, birthYear, completions) {
+    const today = todayStr();
+    const to = (Number(today.slice(0, 4)) + 61) + "-12-31";
+    let futureDates = [];
+    try { futureDates = (await nt.dates.times(task.due, task.due.date, to)) || []; } catch (e) {}
+    const pastDates = [];
+    for (const c of completions) {
+      if (c && c.task_id === task.id && !c.deleted && typeof c.due === "string") pastDates.push(c.due);
+    }
+    const all = Array.from(new Set([task.due.date].concat(futureDates, pastDates))).sort();
+    const valid = all.filter((d) => { const a = Number(d.slice(0, 4)) - birthYear; return a >= 0 && a <= 999; });
+    let picked = valid;
+    if (picked.length > 60) {
+      let i = 0;
+      while (i < picked.length && picked[i] < today) i++;
+      const start = Math.max(0, Math.min(i - 20, picked.length - 60));
+      picked = picked.slice(start, start + 60);
+    }
+    const times = {};
+    for (const d of picked) times[d] = badgeText(k, Number(d.slice(0, 4)) - birthYear);
+    return { text: badgeText(k, Number(task.due.date.slice(0, 4)) - birthYear), color: task.due.date === today ? "primary" : "neutral", place: "title", times: times };
+  }
 
   async function save() {
     err.textContent = "";
@@ -101,8 +124,8 @@
         const y = Number(year.value);
         if (!Number.isInteger(y) || y < 1900 || y > 2100) { err.textContent = L[lang].badYear; return; }
         await nt.storage.set(taskId, { kind: k, year: y });
-        // 立刻把周年小标签写上，不等后台下一轮轮询（后台收不到数据事件，最长要等 60 秒）。
-        // 只给按年重复的未结束事项挂；后台每分钟会接着维护，日期滚到明年时由它更新数字。
+        // 立刻把带 times 的周年小标签写上，不等后台下一轮轮询（后台收不到数据事件，最长要等 60 秒）。
+        // 每次截止日期的年龄一次写好，由 NextTodo 核心按次渲染，换到下一次也不用插件在运行。
         let toast = L[lang].saved;
         try {
           const data = await nt.data();
@@ -110,7 +133,8 @@
           if (task && task.status !== "done" && task.status !== "dropped" && task.due && task.due.date && isYearly(task.due.repeat)) {
             const ann = Number(task.due.date.slice(0, 4)) - y;
             if (ann >= 0 && ann < 1000) {
-              await nt.badges.set(taskId, { text: badgeText(k, ann), color: task.due.date === todayStr() ? "primary" : "neutral", place: "title" });
+              const completions = (data && Array.isArray(data.completions)) ? data.completions : [];
+              await nt.badges.set(taskId, await buildBadge(k, task, y, completions));
               if (ann < 1) toast = L[lang].zeroAgeHint;
             } else {
               await nt.badges.set(taskId, null);
